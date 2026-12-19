@@ -105,7 +105,7 @@
       />
       <label class="gate-remember">
         <input type="checkbox" id="gate-save" checked />
-        <span>在本设备浏览器记住口令（下次免输秒开）</span>
+        <span>在本设备浏览器记住口令（跨站点自动免输秒开）</span>
       </label>
       <button class="gate-btn" id="gate-submit" type="submit">解锁进入</button>
       <div class="gate-err" id="gate-err"></div>
@@ -164,7 +164,11 @@
           location.reload();
         };
 
-        // Swap gate styles for app styles and mount full interactive workbench
+        if (payload.themeColor) {
+          const tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.setAttribute("content", payload.themeColor);
+        }
+
         const gateStyle = document.getElementById("gate-style");
         if (gateStyle) gateStyle.remove();
 
@@ -179,8 +183,12 @@
           s.textContent = src;
           document.body.appendChild(s);
         };
-        runJs(payload.courseDataJs);
-        runJs(payload.appJs);
+        const scripts = Array.isArray(payload.scripts)
+          ? payload.scripts
+          : [payload.courseDataJs, payload.appJs].filter(Boolean);
+        for (const src of scripts) {
+          runJs(src);
+        }
       }
 
       const form = document.getElementById("gate-form");
@@ -206,7 +214,7 @@
         }
       });
 
-      // Auto-unlock if device saved passcode previously
+      // Auto-unlock if device saved passcode previously (shared across root & sub-apps)
       try {
         const saved = localStorage.getItem(VAULT_KEY);
         if (saved) {
