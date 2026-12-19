@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
+  <meta name="googlebot" content="noindex, nofollow" />
+  <title>Study Notes</title>
+  <style id="gate-style">
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+    }
+    .gate-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .gate-card {
+      width: 100%;
+      max-width: 380px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 28px 26px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.38);
+    }
+    .gate-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #2563eb, #0d9488);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      margin-bottom: 14px;
+    }
+    .gate-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .gate-sub { font-size: 13px; color: #94a3b8; margin-bottom: 18px; line-height: 1.5; }
+    .gate-input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1.5px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .gate-input:focus { border-color: #3b82f6; }
+    .gate-remember {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0 16px;
+      font-size: 12.5px;
+      color: #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .gate-btn {
+      width: 100%;
+      padding: 11px;
+      border-radius: 10px;
+      border: none;
+      background: #2563eb;
+      color: #fff;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .gate-btn:hover { opacity: 0.92; }
+    .gate-btn:disabled { opacity: 0.55; cursor: wait; }
+    .gate-err {
+      margin-top: 11px;
+      font-size: 12.5px;
+      color: #fb7185;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="gate-wrap" id="gate-root">
+    <form class="gate-card" id="gate-form">
+      <div class="gate-icon">🔒</div>
+      <div class="gate-title">Private Study Notes</div>
+      <div class="gate-sub">内容已启用端到端 AES-256-GCM 加密保护，请输入访问口令解锁学习工作台。</div>
+      <input
+        class="gate-input"
+        id="gate-pass"
+        type="password"
+        placeholder="输入访问口令..."
+        autocomplete="current-password"
+        autofocus
+      />
+      <label class="gate-remember">
+        <input type="checkbox" id="gate-save" checked />
+        <span>在本设备浏览器记住口令（下次免输秒开）</span>
+      </label>
+      <button class="gate-btn" id="gate-submit" type="submit">解锁进入</button>
+      <div class="gate-err" id="gate-err"></div>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      const VAULT_KEY = "sn_vault_pass_v1";
+      let cachedBundle = null;
+
+      function b64ToBytes(b64) {
+        const bin = atob(b64);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        return arr;
+      }
+
+      async function fetchBundle() {
+        if (cachedBundle) return cachedBundle;
+        const resp = await fetch("./bundle.enc.json", { cache: "no-cache" });
+        if (!resp.ok) throw new Error("无法加载加密数据包 (" + resp.status + ")");
+        cachedBundle = await resp.json();
+        return cachedBundle;
+      }
+
+      async function unlockWithPass(pass, remember) {
+        const bundle = await fetchBundle();
+        const enc = new TextEncoder();
+        const keyMat = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+        const aesKey = await crypto.subtle.deriveKey(
+          {
+            name: "PBKDF2",
+            salt: b64ToBytes(bundle.salt),
+            iterations: bundle.iter,
+            hash: "SHA-256"
+          },
+          keyMat,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"]
+        );
+        const plainBuf = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: b64ToBytes(bundle.iv) },
+          aesKey,
+          b64ToBytes(bundle.ct)
+        );
+        const payload = JSON.parse(new TextDecoder().decode(plainBuf));
+
+        if (remember) {
+          try { localStorage.setItem(VAULT_KEY, pass); } catch (e) {}
+        }
+
+        window.__lockVault = function () {
+          try { localStorage.removeItem(VAULT_KEY); } catch (e) {}
+          location.reload();
+        };
+
+        // Swap gate styles for app styles and mount full interactive workbench
+        const gateStyle = document.getElementById("gate-style");
+        if (gateStyle) gateStyle.remove();
+
+        const appStyle = document.createElement("style");
+        appStyle.textContent = payload.css;
+        document.head.appendChild(appStyle);
+
+        document.body.innerHTML = payload.bodyHtml;
+
+        const runJs = (src) => {
+          const s = document.createElement("script");
+          s.textContent = src;
+          document.body.appendChild(s);
+        };
+        runJs(payload.courseDataJs);
+        runJs(payload.appJs);
+      }
+
+      const form = document.getElementById("gate-form");
+      const input = document.getElementById("gate-pass");
+      const saveCb = document.getElementById("gate-save");
+      const btn = document.getElementById("gate-submit");
+      const errEl = document.getElementById("gate-err");
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const pass = input.value.trim();
+        if (!pass) return;
+        btn.disabled = true;
+        btn.textContent = "正在解密...";
+        errEl.textContent = "";
+        try {
+          await unlockWithPass(pass, saveCb.checked);
+        } catch (err) {
+          errEl.textContent = "口令不正确，无法解密内容";
+          btn.disabled = false;
+          btn.textContent = "解锁进入";
+          input.select();
+        }
+      });
+
+      // Auto-unlock if device saved passcode previously
+      try {
+        const saved = localStorage.getItem(VAULT_KEY);
+        if (saved) {
+          btn.disabled = true;
+          btn.textContent = "自动解锁中...";
+          unlockWithPass(saved, false).catch(() => {
+            try { localStorage.removeItem(VAULT_KEY); } catch (e) {}
+            btn.disabled = false;
+            btn.textContent = "解锁进入";
+          });
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>
